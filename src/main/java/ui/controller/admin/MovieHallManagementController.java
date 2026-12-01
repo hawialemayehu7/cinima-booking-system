@@ -1,0 +1,193 @@
+package ui.controller.admin;
+
+import application.AppContext;
+import domain.model.Hall;
+import java.util.List;
+import java.util.Optional;
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
+import ui.view.admin.MovieHallManagementPage;
+
+public class MovieHallManagementController {
+
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(MovieHallManagementController.class);
+    private MovieHallManagementPage view;
+    private final AppContext ctx;
+    private final AdminDashboardController dashboard;
+    private ObservableList<Hall> hallList;
+
+    public MovieHallManagementController(AppContext ctx, AdminDashboardController dashboard) {
+        this.ctx = ctx;
+        this.dashboard = dashboard;
+        this.view = new MovieHallManagementPage();
+
+        view.btnBack.setOnAction(e -> handleBack());
+        loadHalls();
+        view.btnAddHall.setOnAction(e -> handleAddHall());
+        view.btnEdit.setOnAction(e -> handleEditHall());
+        view.btnDelete.setOnAction(e -> handleDeleteHall());
+        view.btnRefresh.setOnAction(e -> loadHalls());
+        view.searchField.textProperty().addListener((obs, oldVal, newVal) -> filterHalls(newVal));
+    }
+
+    public VBox getRootView() {
+        return view.getView();
+    }
+
+    private void loadHalls() {
+        try {
+            List<Hall> halls = ctx.hallRepo.findAll();
+            hallList = FXCollections.observableArrayList(halls);
+            view.hallTable.setItems(hallList);
+            log.info("Loaded {} halls into table", Integer.valueOf(halls.size()));
+        } catch (Exception e) {
+            log.error("Failed to load halls", e);
+            showAlert("Error", "Failed to load halls: " + e.getMessage());
+        }
+    }
+
+    private void filterHalls(String searchText) {
+        if (searchText == null || searchText.isEmpty()) {
+            view.hallTable.setItems(hallList);
+            return;
+        }
+        ObservableList<Hall> filtered = FXCollections.observableArrayList();
+        String lower = searchText.toLowerCase();
+        for (Hall hall : hallList) {
+            if (hall.getName().toLowerCase().contains(lower)
+                    || String.valueOf(hall.getHallId()).contains(lower)) {
+                filtered.add(hall);
+            }
+        }
+        view.hallTable.setItems(filtered);
+    }
+
+    private void handleAddHall() {
+        Dialog<Hall> dialog = createHallDialog(null);
+        Optional<Hall> result = dialog.showAndWait();
+
+        result.ifPresent(
+                hall -> {
+                    ctx.hallRepo.save(hall);
+                    showAlert("Success", "Hall added successfully!");
+                    loadHalls();
+                });
+    }
+
+    private void handleEditHall() {
+        Hall selected = view.hallTable.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            showAlert("No Selection", "Please select a hall to edit.");
+            return;
+        }
+
+        Dialog<Hall> dialog = createHallDialog(selected);
+        Optional<Hall> result = dialog.showAndWait();
+
+        result.ifPresent(
+                hall -> {
+                    // FIXED: Changed .getId(...) to .setHallId(...)
+                    hall.setHallId(selected.getHallId());
+
+                    ctx.hallRepo.save(hall);
+                    showAlert("Success", "Hall updated successfully!");
+                    loadHalls();
+                });
+    }
+
+    private void handleDeleteHall() {
+        Hall selected = view.hallTable.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            showAlert("No Selection", "Please select a hall to delete.");
+            return;
+        }
+
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        confirm.setTitle("Confirm Delete");
+        confirm.setHeaderText("Delete Hall");
+        confirm.setContentText("Are you sure you want to delete \"" + selected.getName() + "\"?");
+
+        Optional<ButtonType> result = confirm.showAndWait();
+        if (result.isPresent() && result.get() == ButtonType.OK) {
+            ctx.hallRepo.delete(selected.getHallId());
+            showAlert("Success", "Hall deleted successfully!");
+            loadHalls();
+        }
+    }
+
+    private void handleBack() {
+        log.info("Going back to admin dashboard...");
+        dashboard.showDashboard();
+    }
+
+    private Dialog<Hall> createHallDialog(Hall existing) {
+        Dialog<Hall> dialog = new Dialog<>();
+        dialog.setTitle(existing == null ? "Add New Hall" : "Edit Hall");
+        dialog.setHeaderText(existing == null ? "Enter hall details" : "Update hall details");
+
+        ButtonType saveButton = new ButtonType("Save", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(saveButton, ButtonType.CANCEL);
+
+        GridPane grid = new GridPane();
+        grid.setHgap(10);
+        grid.setVgap(12);
+        grid.getStyleClass().add("p-20-150-10-10");
+
+        TextField nameField = new TextField();
+        nameField.setPromptText("e.g., Screen 1, VIP Lounge");
+        if (existing != null) nameField.setText(existing.getName());
+
+        TextField capacityField = new TextField();
+        capacityField.setPromptText("e.g., 50");
+        if (existing != null) capacityField.setText(String.valueOf(existing.getCapacity()));
+        TextField priceField = new TextField();
+        priceField.setPromptText("e.g., 150 (Birr)");
+        if (existing != null) {
+            priceField.setText(
+                    String.valueOf(existing.getCapacity() * 3)); // Example: 3 Birr per seat
+        }
+        grid.add(new Label("Hall Name:"), 0, 0);
+        grid.add(nameField, 1, 0);
+        grid.add(new Label("Capacity:"), 0, 1);
+        grid.add(capacityField, 1, 1);
+        grid.add(new Label("Price per Seat (Br):"), 0, 2); // ✅ Changed to Birr
+        grid.add(priceField, 1, 2);
+
+        dialog.getDialogPane().setContent(grid);
+
+        dialog.setResultConverter(
+                dialogButton -> {
+                    if (dialogButton == saveButton) {
+                        if (nameField.getText().trim().isEmpty()
+                                || capacityField.getText().trim().isEmpty()
+                                || priceField.getText().trim().isEmpty()) {
+                            showAlert("Invalid Input", "Please fill in all fields.");
+                            return null;
+                        }
+                        try {
+                            Hall hall = new Hall();
+                            hall.setName(nameField.getText().trim());
+                            hall.setCapacity(Integer.parseInt(capacityField.getText().trim()));
+                            return hall;
+                        } catch (NumberFormatException _e) {
+                            showAlert("Invalid Input", "Capacity and Price must be numbers.");
+                            return null;
+                        }
+                    }
+                    return null;
+                });
+
+        return dialog;
+    }
+
+    private static void showAlert(String title, String content) {
+        Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        alert.setTitle(title);
+        alert.setHeaderText(null);
+        alert.setContentText(content);
+        alert.showAndWait();
+    }
+}
